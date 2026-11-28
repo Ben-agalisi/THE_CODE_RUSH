@@ -1,4 +1,24 @@
-"""Widescreen dual-telemetry HUD, 9-lane radar, speedometer, and overlays."""
+"""Widescreen dual-telemetry HUD, 9-lane radar, speedometer, and overlays.
+
+🎓 TEACHING NOTE — Touch Controls Architecture
+───────────────────────────────────────────────
+On mobile / web there is no keyboard, so we draw 4 large semi-transparent
+touch buttons directly onto the game screen:
+
+   [  ◀ STEER  ]  ←── Left sidebar bottom    Right sidebar bottom ──→  [  STEER ▶  ]
+                       [ ⚡ NITRO ]  [ 📢 HORN ]   ←── above footer
+
+These buttons are:
+  • Drawn ONLY when state == "playing"  (no clutter on menus)
+  • Semi-transparent so telemetry data underneath is still visible
+  • Nitro and horn appear briefly at the start of a run, then clear the road
+  • Also clickable with a mouse on desktop (useful for testing)
+  • Handled via handle_touch_play() called from main.py on FINGERDOWN
+
+The normalised finger coordinates from FINGERDOWN are converted to pixels
+in main.py and passed here as a plain (x, y) tuple — exactly the same
+shape as a mouse click — so no special casing is needed in handle_click.
+"""
 
 from typing import List, Tuple
 
@@ -25,6 +45,30 @@ from config import (
     WINDOW_HEIGHT,
     WINDOW_WIDTH,
 )
+
+# ── Touch button rectangles ───────────────────────────────────────────────────
+# 🎓 These are defined once at module level (not inside __init__) so they are
+# constants — same position every frame — which is important for hit-testing.
+#
+# Left / Right steer: occupy the bottom portion of each sidebar so they never
+# cover the 9-lane road in the centre.
+_TOUCH_BTN_H = 112
+_TOUCH_BTN_Y = ROAD_BOTTOM - _TOUCH_BTN_H - 10
+
+TOUCH_LEFT_RECT = pygame.Rect(
+    LEFT_PANEL_X + 10, _TOUCH_BTN_Y, SIDEBAR_WIDTH - 20, _TOUCH_BTN_H
+)
+TOUCH_RIGHT_RECT = pygame.Rect(
+    RIGHT_PANEL_X + 10, _TOUCH_BTN_Y, SIDEBAR_WIDTH - 20, _TOUCH_BTN_H
+)
+
+# Nitro & Horn briefly appear over the road at the start of each run.
+_ACTION_Y = WINDOW_HEIGHT - FOOTER_HEIGHT - 62
+_ACTION_W = 110
+_ACTION_H = 50
+_ACTION_BUTTON_DISPLAY_MS = 3000
+TOUCH_NITRO_RECT = pygame.Rect(WINDOW_WIDTH // 2 - _ACTION_W - 6, _ACTION_Y, _ACTION_W, _ACTION_H)
+TOUCH_HORN_RECT  = pygame.Rect(WINDOW_WIDTH // 2 + 6,              _ACTION_Y, _ACTION_W, _ACTION_H)
 from game import OkadaGame
 from ui.theme import (
     Button,
@@ -46,6 +90,8 @@ class ScreenUI:
         self.mute_rect = pygame.Rect(WINDOW_WIDTH - 46, 13, 30, 28)
         self.name_input_rect: pygame.Rect | None = None
         self.name_input_active = True
+        self._action_buttons_shown_for_run = False
+        self._action_buttons_hide_at = 0
 
     def draw(self, surface: pygame.Surface, game: OkadaGame) -> None:
         """Render top header, left/right telemetry panels, footer, and active modal."""
@@ -66,6 +112,118 @@ class ScreenUI:
             self._draw_game_over(surface, game, mouse_pos)
         elif game.state == "leaderboard":
             self._draw_leaderboard(surface, game, mouse_pos)
+
+        # Always draw touch controls last (on top) so they're tappable
+        self._draw_touch_controls(surface, game, mouse_pos)
+
+    # ── Touch / Mobile methods ────────────────────────────────────────────────
+
+    def handle_touch_play(self, pos: Tuple[int, int], game: OkadaGame) -> None:
+        """
+        🎓 TEACHING NOTE
+        Called from main.py on every FINGERDOWN event (and also works with
+        mouse clicks for desktop testing).  We only act when the game is in
+        the 'playing' state so the steer/nitro/horn buttons don't interfere
+        with the menu overlays (those are handled by handle_click instead).
+        """
+        if game.state != "playing":
+            return
+        x, y = pos
+        action_buttons_visible = self._touch_action_buttons_visible(game)
+        if TOUCH_LEFT_RECT.collidepoint(x, y):
+            game.move_player(-1)       # Steer left one lane
+        elif TOUCH_RIGHT_RECT.collidepoint(x, y):
+            game.move_player(1)        # Steer right one lane
+        elif action_buttons_visible and TOUCH_NITRO_RECT.collidepoint(x, y):
+            game.activate_nitro()
+        elif action_buttons_visible and TOUCH_HORN_RECT.collidepoint(x, y):
+            game.honk_horn()
+
+    def _touch_action_buttons_visible(self, game: OkadaGame) -> bool:
+        if game.state in ("menu", "game_over", "leaderboard"):
+            self._action_buttons_shown_for_run = False
+            return False
+
+        if game.state not in ("playing", "paused"):
+            return False
+
+        now = pygame.time.get_ticks()
+        if not self._action_buttons_shown_for_run:
+            self._action_buttons_shown_for_run = True
+            self._action_buttons_hide_at = now + _ACTION_BUTTON_DISPLAY_MS
+
+        return now < self._action_buttons_hide_at
+
+    def _draw_touch_controls(
+        self, surface: pygame.Surface, game: OkadaGame, mouse_pos: Tuple[int, int]
+    ) -> None:
+        """
+        🎓 TEACHING NOTE — Semi-transparent surface trick
+        ──────────────────────────────────────────────────
+        We want buttons that are see-through (alpha < 255) but pygame.draw
+        functions only draw fully opaque shapes.
+
+        The trick:
+          1. Create a small temporary Surface with SRCALPHA flag
+             (SRCALPHA means every pixel stores an alpha channel)
+          2. Draw onto THAT surface with a colour that includes alpha < 255
+          3. Blit (paste) the transparent surface onto the main screen
+
+        This is a very common pygame pattern for HUD overlays!
+        """
+        # Only show touch buttons when actively playing or paused
+        if game.state not in ("playing", "paused"):
+            self._touch_action_buttons_visible(game)
+            return
+
+        controls = [
+            (TOUCH_LEFT_RECT,  "STEER",  "<<", UI_COLORS["green"]),
+            (TOUCH_RIGHT_RECT, "STEER",  ">>", UI_COLORS["green"]),
+        ]
+        if self._touch_action_buttons_visible(game):
+            controls.extend([
+                (TOUCH_NITRO_RECT, "NITRO", "N", UI_COLORS["cyan"]),
+                (TOUCH_HORN_RECT, "HORN", "H", UI_COLORS["gold"]),
+            ])
+
+        for rect, label, icon, base_col in controls:
+            hovered = rect.collidepoint(mouse_pos)
+            alpha = 210 if hovered else 165
+
+            # 🎓 Step 1: temporary transparent surface
+            btn = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
+
+            # 🎓 Step 2: fill with colour + alpha (the 4th value in the tuple)
+            r, g, b = base_col
+            fill_alpha = min(255, alpha + 25) if hovered else alpha
+            pygame.draw.rect(
+                btn,
+                (r, g, b, fill_alpha),
+                btn.get_rect(),
+                border_radius=14,
+            )
+            # Brighter border on hover
+            border_alpha = 255 if hovered else 200
+            pygame.draw.rect(
+                btn,
+                (r, g, b, border_alpha),
+                btn.get_rect(),
+                width=2,
+                border_radius=14,
+            )
+
+            # Icon text (large)
+            icon_surf = self.fonts.heading.render(icon, True, (255, 255, 255))
+            icon_rect = icon_surf.get_rect(center=(rect.width // 2, rect.height // 2 - 8))
+            btn.blit(icon_surf, icon_rect)
+
+            # Label text (small, below icon)
+            lbl_surf = self.fonts.tiny.render(label, True, (220, 220, 220))
+            lbl_rect = lbl_surf.get_rect(centerx=rect.width // 2, y=rect.height - 22)
+            btn.blit(lbl_surf, lbl_rect)
+
+            # 🎓 Step 3: paste the transparent button onto the real screen
+            surface.blit(btn, rect.topleft)
 
     def handle_click(self, pos: Tuple[int, int], game: OkadaGame) -> None:
         """Dispatch mouse clicks on HUD buttons, weather toggle, inputs, or modals."""
@@ -522,7 +680,15 @@ class ScreenUI:
             True,
             UI_COLORS["muted"],
         )
-        surface.blit(keys_tip, keys_tip.get_rect(centerx=card.centerx, y=card.y + 442))
+        surface.blit(keys_tip, keys_tip.get_rect(centerx=card.centerx, y=card.y + 436))
+
+        # 🎓 Mobile hint — appears below keyboard tip so phone users know to tap
+        touch_tip = self.fonts.small.render(
+            "On mobile: Nitro & Horn buttons appear briefly at ride start",
+            True,
+            UI_COLORS["cyan"],
+        )
+        surface.blit(touch_tip, touch_tip.get_rect(centerx=card.centerx, y=card.y + 456))
 
     def _draw_pause(self, surface: pygame.Surface, mouse_pos: Tuple[int, int]) -> None:
         self._dim_center(surface, 160)

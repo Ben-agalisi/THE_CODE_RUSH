@@ -4,7 +4,6 @@ import io
 import math
 import random
 import struct
-import wave
 from typing import Dict, Optional
 
 import pygame
@@ -12,17 +11,28 @@ import pygame
 
 def _build_wav_bytes(samples: list[float], sample_rate: int = 22050) -> bytes:
     """Encode normalized [-1.0, 1.0] float samples as an in-memory 16-bit WAV."""
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        frames = bytearray()
-        for sample in samples:
-            clamped = max(-1.0, min(1.0, sample))
-            frames += struct.pack("<h", int(clamped * 32767))
-        wf.writeframes(bytes(frames))
-    return buf.getvalue()
+    frames = bytearray()
+    for sample in samples:
+        clamped = max(-1.0, min(1.0, sample))
+        frames += struct.pack("<h", int(clamped * 32767))
+
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF",
+        36 + len(frames),
+        b"WAVE",
+        b"fmt ",
+        16,
+        1,
+        1,
+        sample_rate,
+        sample_rate * 2,
+        2,
+        16,
+        b"data",
+        len(frames),
+    )
+    return header + frames
 
 
 def _tone_segment(
@@ -92,7 +102,7 @@ class SoundManager:
                 ),
             }
             self.available = True
-        except pygame.error:
+        except (pygame.error, RuntimeError):
             self.available = False
 
     @staticmethod

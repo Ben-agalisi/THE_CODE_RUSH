@@ -1,0 +1,24 @@
+# Render Static Site configuration
+# 🎓 TEACHING NOTE — What is render.yaml?
+# ─────────────────────────────────────────
+# This file tells Render.com HOW to build and deploy your project.
+# When you push code to GitHub, Render reads this file and runs the
+# build command automatically, then serves the output folder.
+#
+# 'type: web' + 'env: static' means:
+#   → No server needed. Render just hosts files (HTML/JS/WASM).
+#   → Free tier available.
+#
+# Build steps Render will run:
+#   1. pip install pygame-ce pygbag  (install dependencies)
+#   2. python run_web.py --build  (compile to WebAssembly)
+#      → This creates the  build/web/  folder
+#   3. Render serves everything inside  build/web/  to the internet
+
+services:
+  - type: web
+    name: code-rush-game
+    env: static
+    buildCommand: pip install pygame-ce pygbag && python run_web.py --build
+    staticPublishPath: build/web
+    pullRequestPreviewsEnabled: false

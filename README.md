@@ -44,3 +44,18 @@ pip install -r requirements.txt
 python main.py
 python -m unittest discover -s tests -v
 ```
+
+### Play in a browser on your local machine
+
+```bash
+python run_web.py
+```
+
+Then open `http://localhost:8000` and click the page if prompted to enable audio.
+Keep the terminal running while you play. Use `localhost` (not `127.0.0.1`) so
+the browser treats Pygbag's local runtime requests as same-origin. For a
+static web build without starting the local server, run `python run_web.py --build`.
+
+On mobile, the Nitro and Horn touch buttons appear for the first 3 seconds of a
+ride, then disappear so they no longer cover the rider. Steering touch buttons
+remain visible.

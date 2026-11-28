@@ -1,15 +1,39 @@
-"""Persistence helpers for the high score and Top 5 Leaderboard."""
+"""Persistence helpers for the high score and Top 5 Leaderboard.
+
+🎓 TEACHING NOTE — Why web needs special handling
+──────────────────────────────────────────────────
+On desktop (Windows/Mac/Linux) Python can freely read/write files.
+But in a browser, Python runs inside a WebAssembly sandbox. The
+web browser does NOT allow arbitrary file system access for security.
+
+So we detect which platform we're on:
+  - Desktop → read/write files normally (okada_highscore.txt etc.)
+  - Web (emscripten) → keep scores in memory only (they reset on refresh)
+
+We use: sys.platform == "emscripten"
+"emscripten" is the name of the compiler/runtime that turns C/Python
+into WebAssembly. pygbag uses it internally.
+"""
 
 import json
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
 
 from config import HIGH_SCORE_FILE, LEADERBOARD_FILE, MAX_LEADERBOARD_ENTRIES
 
+# 🎓 Detect if we're running in a web browser (WebAssembly / emscripten)
+# On desktop: sys.platform is "win32", "darwin", or "linux"
+# On web via pygbag: sys.platform is "emscripten"
+IS_WEB = sys.platform == "emscripten"
+
 
 def load_high_score(path: Path = HIGH_SCORE_FILE) -> int:
-    """Read the saved high score, or 0 if unavailable or invalid."""
+    """Read the saved high score, or 0 if unavailable or on web."""
+    # 🎓 On web we have no file system → always return 0 (fresh start)
+    if IS_WEB:
+        return 0
     try:
         return max(0, int(path.read_text(encoding="utf-8").strip()))
     except (FileNotFoundError, ValueError, OSError):
@@ -17,7 +41,10 @@ def load_high_score(path: Path = HIGH_SCORE_FILE) -> int:
 
 
 def save_high_score(score: int, path: Path = HIGH_SCORE_FILE) -> None:
-    """Write the high score to disk."""
+    """Write the high score to disk (skipped silently on web)."""
+    # 🎓 On web: we simply do nothing — the score lives in RAM only
+    if IS_WEB:
+        return
     try:
         path.write_text(str(max(0, int(score))), encoding="utf-8")
     except OSError:
@@ -25,7 +52,10 @@ def save_high_score(score: int, path: Path = HIGH_SCORE_FILE) -> None:
 
 
 def load_leaderboard(path: Path = LEADERBOARD_FILE) -> List[Dict[str, Any]]:
-    """Load the sorted Top 5 leaderboard entries from JSON."""
+    """Load the sorted Top 5 leaderboard entries from JSON (empty on web)."""
+    # 🎓 On web: return empty list — leaderboard resets each browser session
+    if IS_WEB:
+        return []
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, list):
@@ -55,7 +85,9 @@ def load_leaderboard(path: Path = LEADERBOARD_FILE) -> List[Dict[str, Any]]:
 
 
 def save_leaderboard(entries: List[Dict[str, Any]], path: Path = LEADERBOARD_FILE) -> None:
-    """Persist leaderboard entries to JSON."""
+    """Persist leaderboard entries to JSON (skipped on web)."""
+    if IS_WEB:
+        return
     try:
         path.write_text(json.dumps(entries[:MAX_LEADERBOARD_ENTRIES], indent=2), encoding="utf-8")
     except OSError:
